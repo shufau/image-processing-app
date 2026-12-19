@@ -1,0 +1,712 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-theme="obsidian">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>影像處理小工具</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+
+  <!-- 頂部導覽列 -->
+  <header>
+    <div class="brand">
+      <button type="button" class="icon-btn" onclick="toggleSidebar()" title="顯示或隱藏側邊欄" aria-label="切換側邊欄">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M2 4H14M2 8H14M2 12H14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+        </svg>
+      </button>
+      <h1>影像處理小工具</h1>
+      <span id="cvStatus" class="badge warn">載入 OpenCV.js 中...</span>
+      <span id="camLiveBadge" class="badge live" style="display: none;">LIVE 攝影機</span>
+    </div>
+    <div class="toolbar">
+      <button type="button" id="camToggleBtn" onclick="toggleWebcam()">即時攝影機</button>
+      <button type="button" id="camSnapBtn" style="display: none;" onclick="captureWebcamFrame()">定格擷取</button>
+      <button type="button" onclick="loadSample()">載入範例圖</button>
+      <label class="btn-label" for="imageUpload">上傳圖片</label>
+      <input type="file" id="imageUpload" accept="image/*" />
+      <button type="button" onclick="resetCurrentTab()">重設目前參數</button>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <!-- 左側邊欄：歷史紀錄（原始圖片 + 結果圖片） + 底部收合主題設定 -->
+    <aside class="left-sidebar" id="leftSidebar">
+      <div class="sidebar-card" style="flex: 1;">
+        <div class="section-header">
+          <span>歷史紀錄</span>
+          <div style="display: flex; gap: 4px;">
+            <button type="button" class="ghost-sm" onclick="saveCurrentResultToHistory()" title="將目前處理結果存入歷史">存結果</button>
+            <button type="button" class="ghost-sm" onclick="clearActiveHistory()">清空</button>
+          </div>
+        </div>
+
+        <div class="hist-mode-tabs">
+          <button type="button" class="hist-mode-btn active" id="histTabSource" onclick="switchHistoryListType('source')">
+            原始圖片 (<span id="srcHistCount">0</span>)
+          </button>
+          <button type="button" class="hist-mode-btn" id="histTabResult" onclick="switchHistoryListType('result')">
+            結果圖片 (<span id="resHistCount">0</span>)
+          </button>
+        </div>
+
+        <div class="history-list" id="historyList"></div>
+      </div>
+
+      <div class="theme-accordion" id="themeAccordion">
+        <button type="button" class="theme-accordion-btn" onclick="toggleThemeAccordion()">
+          <span>外觀與主題設定</span>
+          <span id="themeAccordionArrow" style="font-size: 0.74rem; color: var(--text-muted);">展開</span>
+        </button>
+        <div class="theme-accordion-body">
+          <div class="control-group">
+            <span style="font-size: 0.75rem; color: var(--text-muted);">介面主題模式</span>
+            <div class="theme-grid" id="themeGrid">
+              <button type="button" class="theme-chip active" data-theme="obsidian">
+                <span class="theme-dot" style="background: #050507;"></span>極致純黑
+              </button>
+              <button type="button" class="theme-chip" data-theme="graphite">
+                <span class="theme-dot" style="background: #1e222a;"></span>石墨深灰
+              </button>
+              <button type="button" class="theme-chip" data-theme="light">
+                <span class="theme-dot" style="background: #f4f6f9;"></span>日間亮色
+              </button>
+            </div>
+          </div>
+
+          <div class="accent-row">
+            <span style="color: var(--text-muted);">強調色</span>
+            <div class="accent-swatches" id="accentSwatches">
+              <button type="button" class="accent-dot active" data-color="#3b82f6" style="background: #3b82f6;"></button>
+              <button type="button" class="accent-dot" data-color="#10b981" style="background: #10b981;"></button>
+              <button type="button" class="accent-dot" data-color="#8b5cf6" style="background: #8b5cf6;"></button>
+              <button type="button" class="accent-dot" data-color="#f59e0b" style="background: #f59e0b;"></button>
+            </div>
+          </div>
+
+          <label class="checkbox-row">
+            <input type="checkbox" id="optAutoHistory" checked />
+            <span>上傳時自動存入原始歷史</span>
+          </label>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 中央畫布舞台 + 可拖曳分隔條 + 右側操作區 -->
+    <div class="main-split-area" id="mainSplitArea">
+      <section class="stage-column" id="stageColumn">
+        <div class="canvas-card">
+          <div class="stage-header">
+            <div class="view-modes">
+              <button type="button" id="viewResultBtn" class="active" onclick="setViewMode('result')">處理結果</button>
+              <button type="button" id="viewOriginalBtn" onclick="setViewMode('original')">檢視原圖</button>
+              <button type="button" id="viewSideBySideBtn" onclick="setViewMode('sidebyside')">原圖/結果並排</button>
+              <button type="button" id="viewSplitBtn" onclick="setViewMode('split')">左右拖曳對比</button>
+              <button type="button" id="viewDctDecodeBtn" onclick="setViewMode('dct_decode')">DCT 解碼檢視</button>
+            </div>
+            <span id="stageHintText" style="font-size: 0.74rem; color: var(--text-muted);">支援拖曳圖片至此區域</span>
+          </div>
+
+          <div id="singleStageViewport" class="img-viewport">
+            <span id="singleCanvasTag" class="corner-tag">處理結果</span>
+            <button type="button" id="singleCanvasDlBtn" class="corner-dl-btn" onclick="downloadSingleCanvas()">下載圖片</button>
+            <canvas id="outputCanvas"></canvas>
+          </div>
+
+          <div id="dualStageViewport" class="dual-stage-grid">
+            <div class="dual-card">
+              <span id="dualLeftTag" class="corner-tag">原始圖片</span>
+              <button type="button" class="corner-dl-btn" onclick="downloadCanvasById('dualLeftCanvas', 'left')">下載圖片</button>
+              <canvas id="dualLeftCanvas" class="stage-sub-canvas"></canvas>
+            </div>
+            <div class="dual-card">
+              <span id="dualRightTag" class="corner-tag">處理結果</span>
+              <button type="button" class="corner-dl-btn" onclick="downloadCanvasById('dualRightCanvas', 'right')">下載圖片</button>
+              <canvas id="dualRightCanvas" class="stage-sub-canvas"></canvas>
+            </div>
+          </div>
+
+          <div class="meta-bar">
+            <div>來源：<strong id="metaName">sample_studio_card.png</strong></div>
+            <div>尺寸：<strong id="metaSize">800 × 540 px</strong></div>
+            <div>耗時：<strong id="metaTime">0 ms</strong></div>
+            <div>狀態：<strong id="metaSummary">就緒</strong></div>
+          </div>
+        </div>
+
+        <!-- 即時直方圖與色彩通道分割 -->
+        <div class="histogram-card">
+          <div class="hist-toolbar">
+            <strong style="font-size: 0.84rem;">即時影像直方圖與色彩通道分割</strong>
+            <div class="hist-controls">
+              <select id="histColorSpace" style="width: auto; padding: 4px 8px; font-size: 0.77rem;" onchange="onColorSpaceChange()">
+                <option value="RGB">RGB 色彩空間</option>
+                <option value="YUV">YUV 色彩空間</option>
+                <option value="HSV">HSV 色彩空間</option>
+              </select>
+              <select id="histChannelSelect" style="width: auto; padding: 4px 8px; font-size: 0.77rem;" onchange="renderHistogramAndChannels()">
+                <option value="all">全部通道疊加</option>
+                <option value="0">R 通道</option>
+                <option value="1">G 通道</option>
+                <option value="2">B 通道</option>
+              </select>
+              <label class="checkbox-row" style="font-size: 0.75rem; margin-left: 4px;">
+                <input type="checkbox" id="channelColorize" checked onchange="renderHistogramAndChannels()" />
+                <span>偽彩著色</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="hist-canvas-wrap">
+            <canvas id="histogramCanvas" width="820" height="170"></canvas>
+            <div id="histHoverTooltip" class="hist-tooltip">移動游標檢視數值</div>
+          </div>
+
+          <div class="channel-split-grid">
+            <div class="channel-card">
+              <span id="ch0Tag" class="corner-tag">R 通道</span>
+              <button type="button" class="corner-dl-btn" onclick="downloadChannelCanvas(0)">下載</button>
+              <canvas id="channelCanvas0"></canvas>
+            </div>
+            <div class="channel-card">
+              <span id="ch1Tag" class="corner-tag">G 通道</span>
+              <button type="button" class="corner-dl-btn" onclick="downloadChannelCanvas(1)">下載</button>
+              <canvas id="channelCanvas1"></canvas>
+            </div>
+            <div class="channel-card">
+              <span id="ch2Tag" class="corner-tag">B 通道</span>
+              <button type="button" class="corner-dl-btn" onclick="downloadChannelCanvas(2)">下載</button>
+              <canvas id="channelCanvas2"></canvas>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div class="panel-resizer" id="panelResizer" title="左右拖曳調整操作區塊寬度"></div>
+
+      <!-- 右側操作控制欄 -->
+      <aside class="control-column" id="controlColumn">
+        <div class="panel-card">
+          <!-- 多階段管線串接開關控制列 -->
+          <div class="pipeline-bar" id="pipelineBar">
+            <div class="pipeline-header-row">
+              <div class="pipeline-title-wrap">
+                <button type="button" class="ghost-sm pipeline-collapse-btn" id="pipelineCollapseBtn"
+                        onclick="togglePipelineCollapse()" aria-expanded="true">收合</button>
+                <span class="pipeline-title">多階段功能串接</span>
+                <span class="pipeline-status-pill" id="pipelineStatusPill">單一分頁模式</span>
+              </div>
+              <label class="switch-label" title="開啟後可將三大功能依序串接套用至同一張影像">
+                <input type="checkbox" class="switch-input" id="pipelineChainToggle" onchange="togglePipelineChain(this.checked)" />
+                <span class="switch-track"></span>
+              </label>
+            </div>
+            <div class="pipeline-stages-box" id="pipelineStagesList"></div>
+            <div class="pipeline-collapsed-summary" id="pipelineCollapsedSummary"></div>
+          </div>
+
+          <div class="tabs">
+            <button type="button" class="tab-btn active" data-tab="filter" onclick="switchTab('filter')">
+              <span>卷積濾鏡</span><span class="tab-chain-dot"></span>
+            </button>
+            <button type="button" class="tab-btn" data-tab="face" onclick="switchTab('face')">
+              <span>臉部偵測</span><span class="tab-chain-dot"></span>
+            </button>
+            <button type="button" class="tab-btn" data-tab="watermark" onclick="switchTab('watermark')">
+              <span>浮水印</span><span class="tab-chain-dot"></span>
+            </button>
+          </div>
+
+          <!-- ===================================
+               頁籤 1：臉部偵測
+               =================================== -->
+          <div id="tab-face" class="tab-content">
+            <div class="info-box" id="cascadeStatusBox">
+              <strong>Haar Cascade 模型：</strong> 正在初始化中...
+            </div>
+
+            <div class="control-group" data-hint-group>
+              <div class="control-row">
+                <span class="label-with-hint">
+                  <label for="faceScale">縮放比例 (scaleFactor)</label>
+                  <span class="hint-trigger" tabindex="0">?</span>
+                </span>
+                <span class="val-tag" id="faceScaleVal">1.10</span>
+              </div>
+              <input type="range" id="faceScale" min="1.05" max="1.50" step="0.05" value="1.10" />
+              <div class="collapsible-hint">
+                控制影像金字塔每次縮小的比例。調小（如 1.05）搜尋更細膩、偵測率高但較耗時；調大（如 1.35）運算更快，但可能漏掉遠處或較小的人臉。
+              </div>
+            </div>
+
+            <div class="control-group" data-hint-group>
+              <div class="control-row">
+                <span class="label-with-hint">
+                  <label for="faceNeighbors">最小鄰居數 (minNeighbors)</label>
+                  <span class="hint-trigger" tabindex="0">?</span>
+                </span>
+                <span class="val-tag" id="faceNeighborsVal">4</span>
+              </div>
+              <input type="range" id="faceNeighbors" min="1" max="10" step="1" value="4" />
+              <div class="collapsible-hint">
+                候選區域需被相鄰視窗重複偵測幾次才算成立。調高（6–9）可大幅過濾背景誤判；調低（1–3）可提高靈敏度（適合微側臉），但誤報率會上升。
+              </div>
+            </div>
+
+            <div class="control-group" data-hint-group>
+              <div class="control-row">
+                <span class="label-with-hint">
+                  <label for="faceMinSize">最小偵測尺寸 (minSize)</label>
+                  <span class="hint-trigger" tabindex="0">?</span>
+                </span>
+                <span class="val-tag" id="faceMinSizeVal">30 px</span>
+              </div>
+              <input type="range" id="faceMinSize" min="20" max="160" step="5" value="30" />
+              <div class="collapsible-hint">
+                忽略小於此寬高的目標。調大可排除雜訊並加速即時攝影機偵測；調小適合多人遠景合照。
+              </div>
+            </div>
+
+            <div class="control-group" data-hint-group>
+              <div class="control-row">
+                <span class="label-with-hint">
+                  <label for="faceMode">偵測標記與隱私模式</label>
+                  <span class="hint-trigger" tabindex="0">?</span>
+                </span>
+              </div>
+              <select id="faceMode">
+                <option value="box">方框標記 (Bounding Box)</option>
+                <option value="blur">隱私保護：高斯模糊遮蔽</option>
+                <option value="mosaic">隱私保護：像素馬賽克</option>
+              </select>
+              <div class="collapsible-hint">
+                可切換純外框標示，或直接對偵測到的人臉區域套用模糊／馬賽克進行去識別化處理。
+              </div>
+            </div>
+
+            <div class="control-row">
+              <label for="faceColor" style="font-size: 0.81rem; font-weight: 600;">框線顏色與粗細</label>
+              <div style="display: flex; align-items: center; gap: 8px;">
+                <input type="color" id="faceColor" value="#22c55e" />
+                <input type="range" id="faceLineWidth" min="1" max="8" step="1" value="3" style="width: 85px;" />
+              </div>
+            </div>
+
+            <label class="checkbox-row">
+              <input type="checkbox" id="faceShowLabel" checked />
+              <span>顯示人臉編號與座標標籤</span>
+            </label>
+
+            <div class="info-box" id="faceResultList">
+              偵測結果：尚未偵測到人臉。
+            </div>
+          </div>
+
+          <!-- ===================================
+               頁籤 2：卷積濾鏡
+               =================================== -->
+          <div id="tab-filter" class="tab-content active">
+            <div class="control-group" data-hint-group>
+              <div class="control-row">
+                <span class="label-with-hint">
+                  <label>濾鏡分類選擇</label>
+                  <span class="hint-trigger" tabindex="0">?</span>
+                </span>
+                <span class="val-tag" id="currentAlgoTag">高斯模糊</span>
+              </div>
+
+              <div class="filter-browser-wrap" id="filterBrowserWrap">
+                <div class="filter-browser-scroll" id="quickFilterGrid">
+                  <div class="filter-cat-group">
+                    <div class="filter-cat-title">基礎與色彩</div>
+                    <div class="filter-cat-grid">
+                      <button type="button" class="preset-btn" data-filter="none">原圖</button>
+                      <button type="button" class="preset-btn" data-filter="grayscale">經典灰階</button>
+                      <button type="button" class="preset-btn" data-filter="threshold">全域二值化</button>
+                      <button type="button" class="preset-btn" data-filter="sepia">復古懷舊</button>
+                      <button type="button" class="preset-btn" data-filter="invert">負片反相</button>
+                    </div>
+                  </div>
+
+                  <div class="filter-cat-group">
+                    <div class="filter-cat-title">模糊與去噪</div>
+                    <div class="filter-cat-grid">
+                      <button type="button" class="preset-btn active" data-filter="gaussian">高斯模糊</button>
+                      <button type="button" class="preset-btn" data-filter="box_blur">均值模糊</button>
+                      <button type="button" class="preset-btn" data-filter="median">中值濾波</button>
+                      <button type="button" class="preset-btn" data-filter="bilateral">雙邊磨皮</button>
+                    </div>
+                  </div>
+
+                  <div class="filter-cat-group">
+                    <div class="filter-cat-title">銳化與邊緣偵測</div>
+                    <div class="filter-cat-grid">
+                      <button type="button" class="preset-btn" data-filter="sharpen">銳化增強</button>
+                      <button type="button" class="preset-btn" data-filter="laplacian">拉普拉斯</button>
+                      <button type="button" class="preset-btn" data-filter="sobel_x">Sobel 垂直</button>
+                      <button type="button" class="preset-btn" data-filter="sobel_y">Sobel 水平</button>
+                      <button type="button" class="preset-btn" data-filter="edge_detect">八鄰域輪廓</button>
+                      <button type="button" class="preset-btn" data-filter="canny">Canny 邊緣</button>
+                    </div>
+                  </div>
+
+                  <div class="filter-cat-group">
+                    <div class="filter-cat-title">特殊與形態學</div>
+                    <div class="filter-cat-grid">
+                      <button type="button" class="preset-btn" data-filter="emboss">浮雕效果</button>
+                      <button type="button" class="preset-btn" data-filter="morphology">形態學運算</button>
+                      <button type="button" class="preset-btn" data-filter="custom_kernel">自訂卷積核</button>
+                    </div>
+                  </div>
+                </div>
+                <button type="button" class="filter-expand-btn" id="filterExpandBtn" onclick="toggleFilterBrowserExpand()" aria-expanded="false">
+                  展開更多
+                </button>
+              </div>
+
+              <div class="collapsible-hint" id="filterAlgoHintText">
+                高斯低通濾波：權重依二維常態分佈由中心向外遞減，能平滑高頻雜訊並保留自然過渡。
+              </div>
+            </div>
+
+            <div class="sub-accordion open" id="simpleFilterAccordion">
+              <button type="button" class="sub-accordion-header" onclick="toggleSubAccordion('simpleFilterAccordion')">
+                <span>簡易調整（預設操作）</span>
+                <span class="acc-arrow" style="font-size: 0.74rem; color: var(--text-muted);">收合</span>
+              </button>
+              <div class="sub-accordion-body" id="simpleFilterBody"></div>
+            </div>
+
+            <div class="kernel-note-box" id="nonKernelNotice" style="display: none;"></div>
+
+            <div class="sub-accordion" id="kernelEditorAccordion">
+              <button type="button" class="sub-accordion-header" onclick="toggleSubAccordion('kernelEditorAccordion')">
+                <span>進階卷積核矩陣編輯</span>
+                <span class="acc-arrow" style="font-size: 0.74rem; color: var(--text-muted);">展開</span>
+              </button>
+              <div class="sub-accordion-body">
+                <div class="control-group" data-hint-group>
+                  <div class="control-row">
+                    <span class="label-with-hint">
+                      <label for="kernelSizeSelect">卷積核尺寸</label>
+                      <span class="hint-trigger" tabindex="0">?</span>
+                    </span>
+                    <select id="kernelSizeSelect" style="width: auto; padding: 3px 8px; font-size: 0.76rem;" onchange="onKernelSizeChange(this.value)">
+                      <option value="3" selected>3 × 3</option>
+                      <option value="5">5 × 5</option>
+                      <option value="7">7 × 7</option>
+                    </select>
+                  </div>
+                  <div class="collapsible-hint">
+                    支援直接點擊下方表格修改數值（可輸入小數或分數如 1/9，範圍自動防呆限制於 -100 至 100）。
+                  </div>
+                </div>
+
+                <div id="kernelMatrixGrid" class="kernel-grid"></div>
+
+                <div class="control-row" style="font-size: 0.74rem; color: var(--text-muted);">
+                  <span id="kernelSumInfo">權重總和 Σ = 1.00</span>
+                  <div style="display: flex; gap: 4px;">
+                    <button type="button" class="ghost-sm" onclick="normalizeKernelValues()">正規化 (Σ=1)</button>
+                    <button type="button" class="ghost-sm" onclick="resetKernelToPreset()">重設預設</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="sub-accordion" id="basicColorAccordion">
+              <button type="button" class="sub-accordion-header" onclick="toggleSubAccordion('basicColorAccordion')">
+                <span>基礎色彩微調（亮度 / 對比 / 飽和度）</span>
+                <span class="acc-arrow" style="font-size: 0.74rem; color: var(--text-muted);">展開</span>
+              </button>
+              <div class="sub-accordion-body">
+                <div class="control-group">
+                  <div class="control-row">
+                    <label for="adjBrightness">亮度 (Brightness)</label>
+                    <span class="val-tag" id="adjBrightnessVal">0</span>
+                  </div>
+                  <input type="range" id="adjBrightness" min="-100" max="100" step="1" value="0" />
+                </div>
+
+                <div class="control-group">
+                  <div class="control-row">
+                    <label for="adjContrast">對比度 (Contrast)</label>
+                    <span class="val-tag" id="adjContrastVal">0</span>
+                  </div>
+                  <input type="range" id="adjContrast" min="-100" max="100" step="1" value="0" />
+                </div>
+
+                <div class="control-group">
+                  <div class="control-row">
+                    <label for="adjSaturation">飽和度 (Saturation)</label>
+                    <span class="val-tag" id="adjSaturationVal">0</span>
+                  </div>
+                  <input type="range" id="adjSaturation" min="-100" max="100" step="1" value="0" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ===================================
+               頁籤 3：浮水印
+               =================================== -->
+          <div id="tab-watermark" class="tab-content">
+            <div class="sub-tabs">
+              <button type="button" class="sub-tab-btn active" data-wmmode="visible" onclick="switchWatermarkMode('visible')">顯式浮水印</button>
+              <button type="button" class="sub-tab-btn" data-wmmode="dct" onclick="switchWatermarkMode('dct')">隱式浮水印 (DCT)</button>
+            </div>
+
+            <!-- 3A. 顯式浮水印控制面板 -->
+            <div id="wmVisiblePanel" style="display: flex; flex-direction: column; gap: 10px;">
+              <div class="wm-preview-box">
+                <div class="control-row" style="width: 100%; font-size: 0.74rem; color: var(--text-muted);">
+                  <span>目前浮水印樣式預覽</span>
+                  <span id="wmAppliedBadge" class="val-tag" style="background: transparent; border: 1px solid var(--border); color: var(--text-muted);">尚未套用至結果</span>
+                </div>
+                <canvas id="wmPreviewCanvas" width="320" height="82"></canvas>
+              </div>
+
+              <div style="display: grid; grid-template-columns: 1fr auto; gap: 6px;">
+                <button type="button" class="primary" style="justify-content: center;" onclick="applyWatermarkToResult()">
+                  套用浮水印至結果圖片
+                </button>
+                <button type="button" onclick="clearWatermarkFromResult()" title="移除結果圖片上的浮水印">
+                  移除套用
+                </button>
+              </div>
+
+              <div class="control-group">
+                <label for="wmType" style="font-size: 0.8rem; font-weight: 600;">浮水印類型</label>
+                <select id="wmType">
+                  <option value="text">文字浮水印 (Text)</option>
+                  <option value="image">圖片 Logo 浮水印 (Image)</option>
+                  <option value="both">文字 + Logo 雙重浮水印</option>
+                </select>
+              </div>
+
+              <div id="wmTextSection" style="display: flex; flex-direction: column; gap: 9px;">
+                <div class="control-group">
+                  <label for="wmText" style="font-size: 0.8rem;">浮水印文字內容</label>
+                  <input type="text" id="wmText" value="© 影像處理實驗室" placeholder="輸入浮水印文字..." />
+                </div>
+
+                <div class="control-group">
+                  <div class="control-row">
+                    <label for="wmFontSize">文字大小</label>
+                    <span class="val-tag" id="wmFontSizeVal">32 px</span>
+                  </div>
+                  <input type="range" id="wmFontSize" min="12" max="120" step="2" value="32" />
+                </div>
+
+                <div class="control-row">
+                  <label for="wmColor" style="font-size: 0.8rem;">文字顏色與陰影</label>
+                  <div style="display: flex; align-items: center; gap: 10px;">
+                    <input type="color" id="wmColor" value="#ffffff" />
+                    <label class="checkbox-row">
+                      <input type="checkbox" id="wmShadow" checked />
+                      <span>陰影</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              <div id="wmImageSection" style="display: none; flex-direction: column; gap: 8px;">
+                <div class="control-row">
+                  <label style="font-size: 0.8rem;">匯入浮水印圖片</label>
+                  <label class="btn-label" for="wmLogoUpload" style="padding: 4px 10px; font-size: 0.77rem;">選擇圖片</label>
+                  <input type="file" id="wmLogoUpload" accept="image/*" />
+                </div>
+                <div class="control-group">
+                  <div class="control-row">
+                    <label for="wmLogoScale">Logo 寬度比例</label>
+                    <span class="val-tag" id="wmLogoScaleVal">18%</span>
+                  </div>
+                  <input type="range" id="wmLogoScale" min="5" max="50" step="1" value="18" />
+                </div>
+              </div>
+
+              <div class="control-group">
+                <div class="control-row">
+                  <label for="wmOpacity">不透明度 (Opacity)</label>
+                  <span class="val-tag" id="wmOpacityVal">80%</span>
+                </div>
+                <input type="range" id="wmOpacity" min="5" max="100" step="5" value="80" />
+              </div>
+
+              <div class="control-group">
+                <div class="control-row">
+                  <label for="wmRotate">旋轉角度</label>
+                  <span class="val-tag" id="wmRotateVal">0°</span>
+                </div>
+                <input type="range" id="wmRotate" min="-45" max="45" step="1" value="0" />
+              </div>
+
+              <div class="control-group">
+                <label for="wmLayout" style="font-size: 0.8rem;">排列模式</label>
+                <select id="wmLayout">
+                  <option value="single">自由拖曳與精準對齊 (Single)</option>
+                  <option value="tiled">全圖斜向平鋪 (Tiled)</option>
+                </select>
+              </div>
+
+              <div id="wmSinglePosControls" style="display: flex; flex-direction: column; gap: 9px; background: var(--panel-alt); padding: 9px; border-radius: 8px; border: 1px solid var(--border);">
+                <div class="control-row">
+                  <label class="checkbox-row">
+                    <input type="checkbox" id="wmSnapEnable" checked />
+                    <span>啟用磁吸對齊</span>
+                  </label>
+                  <label class="checkbox-row">
+                    <input type="checkbox" id="wmGuidesEnable" checked />
+                    <span>顯示輔助線</span>
+                  </label>
+                </div>
+
+                <div class="xy-grid">
+                  <div class="control-group">
+                    <label for="wmPosX" style="font-size: 0.74rem; color: var(--text-muted);">X 座標 (中心 px)</label>
+                    <input type="number" id="wmPosX" step="1" value="620" />
+                  </div>
+                  <div class="control-group">
+                    <label for="wmPosY" style="font-size: 0.74rem; color: var(--text-muted);">Y 座標 (中心 px)</label>
+                    <input type="number" id="wmPosY" step="1" value="490" />
+                  </div>
+                </div>
+
+                <div class="align-btn-group">
+                  <button type="button" onclick="alignWatermark('left')">向左靠齊</button>
+                  <button type="button" onclick="alignWatermark('hcenter')">水平置中</button>
+                  <button type="button" onclick="alignWatermark('right')">向右靠齊</button>
+                  <button type="button" onclick="alignWatermark('top')">向上靠齊</button>
+                  <button type="button" onclick="alignWatermark('vcenter')">垂直置中</button>
+                  <button type="button" onclick="alignWatermark('bottom')">向下靠齊</button>
+                </div>
+              </div>
+
+              <div id="wmTileSpacingRow" class="control-group" style="display: none;">
+                <div class="control-row">
+                  <label for="wmTileGap">平鋪間距</label>
+                  <span class="val-tag" id="wmTileGapVal">180 px</span>
+                </div>
+                <input type="range" id="wmTileGap" min="80" max="360" step="10" value="180" />
+              </div>
+            </div>
+
+            <!-- 3B. 隱式浮水印 (DCT 頻域) 面板 -->
+            <div id="wmDctPanel" style="display: none; flex-direction: column; gap: 10px;">
+              <div class="control-group" data-hint-group>
+                <div class="control-row">
+                  <span class="label-with-hint">
+                    <label for="dctPayloadType">隱式載荷類型</label>
+                    <span class="hint-trigger" tabindex="0">?</span>
+                  </span>
+                  <span class="val-tag" id="dctCapacityTag">0 / 6700 blocks</span>
+                </div>
+                <select id="dctPayloadType">
+                  <option value="text">隱藏文字浮水印 (UTF-8 Text)</option>
+                  <option value="image">隱藏圖片浮水印 (32×32 圖章)</option>
+                </select>
+                <div class="collapsible-hint">
+                  8×8 區塊離散餘弦轉換 (DCT)：將資訊寫入亮度通道中頻係數對 F(3,4) 與 F(4,3)。需點擊下方「嵌入隱式浮水印」才會寫入結果圖片。
+                </div>
+              </div>
+
+              <div id="dctTextGroup" class="control-group">
+                <label for="dctText" style="font-size: 0.8rem;">隱藏浮水印文字</label>
+                <input type="text" id="dctText" value="© 影像處理實驗室 2026" placeholder="輸入要寫入 DCT 頻域的密文..." />
+              </div>
+
+              <div id="dctImageGroup" style="display: none; flex-direction: column; gap: 8px;">
+                <div class="control-row">
+                  <label style="font-size: 0.8rem;">匯入浮水印圖片 (32×32 二值化)</label>
+                  <label class="btn-label" for="dctLogoUpload" style="padding: 4px 10px; font-size: 0.77rem;">選擇圖片</label>
+                  <input type="file" id="dctLogoUpload" accept="image/*" />
+                </div>
+                <div class="control-row" style="background: var(--panel-alt); padding: 7px 9px; border-radius: 7px; border: 1px solid var(--border);">
+                  <span style="font-size: 0.75rem; color: var(--text-muted);">目前待嵌入圖章預覽：</span>
+                  <canvas id="dctSourceStampCanvas" width="32" height="32" style="width: 40px; height: 40px; border: 1px solid var(--border); image-rendering: pixelated; background: #000;"></canvas>
+                </div>
+              </div>
+
+              <div class="control-group">
+                <div class="control-row">
+                  <label for="dctAlpha">頻域嵌入強度 (α)</label>
+                  <span class="val-tag" id="dctAlphaVal">28</span>
+                </div>
+                <input type="range" id="dctAlpha" min="8" max="65" step="1" value="28" />
+              </div>
+
+              <div style="display: grid; grid-template-columns: 1fr auto; gap: 6px;">
+                <button type="button" class="primary" style="justify-content: center;" onclick="applyWatermarkToResult()">
+                  嵌入隱式浮水印至結果圖片
+                </button>
+                <button type="button" onclick="clearWatermarkFromResult()">移除套用</button>
+              </div>
+
+              <div style="background: var(--panel-alt); border: 1px solid var(--border); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px;">
+                <div class="control-row">
+                  <strong style="font-size: 0.8rem;">抹除浮水印（近似）並提取</strong>
+                  <span class="val-tag" id="dctPsnrTag">PSNR: -- dB</span>
+                </div>
+
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;">
+                  <button type="button" style="justify-content: center; font-size: 0.76rem;" onclick="runDctDecode('output')">
+                    解碼目前結果圖
+                  </button>
+                  <button type="button" style="justify-content: center; font-size: 0.76rem;" onclick="runDctDecode('source')">
+                    解碼原始圖片
+                  </button>
+                </div>
+
+                <div class="dct-stamp-viewport">
+                  <span class="corner-tag" style="top: 6px; left: 6px; font-size: 0.68rem; padding: 2px 6px;">提取浮水印</span>
+                  <button type="button" class="corner-dl-btn" style="top: 6px; right: 6px; font-size: 0.68rem; padding: 2px 7px;" onclick="downloadCanvasById('dctExtractRightCanvas', 'extracted_watermark')">下載</button>
+                  <canvas id="dctExtractRightCanvas" width="32" height="32"></canvas>
+                </div>
+
+                <div style="font-size: 0.76rem; line-height: 1.45; color: var(--text-muted);" id="dctExtractResult">
+                  解碼後，抹除浮水印的近似圖將顯示於中間區塊，提取浮水印顯示於此處。
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 可折疊 Python OpenCV 程式碼 -->
+        <div class="code-card" id="pythonCodeCard">
+          <div class="code-header" onclick="togglePythonCode()">
+            <span>對應 Python (OpenCV) 程式碼</span>
+            <div style="display: flex; align-items: center; gap: 6px;">
+              <button type="button" id="copyCodeBtn" class="ghost-sm" onclick="copyPythonCode(event)">複製</button>
+              <span id="codeToggleArrow" style="font-size: 0.74rem; color: var(--text-muted);">展開</span>
+            </div>
+          </div>
+          <div class="code-body">
+            <pre id="pythonCodeBlock"></pre>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- 離屏畫布與即時攝影機元件 -->
+  <canvas id="sourceCanvas" style="display: none;"></canvas>
+  <canvas id="resultCanvas" style="display: none;"></canvas>
+  <canvas id="stageTempCanvas" style="display: none;"></canvas>
+  <canvas id="dctDecodedHostCanvas" style="display: none;"></canvas>
+  <video id="webcamVideo" autoplay playsinline muted style="display: none;"></video>
+
+  <!-- 模組化腳本（依相依順序載入） -->
+  <script src="js/state.js"></script>
+  <script src="js/dct.js"></script>
+  <script src="js/filters.js"></script>
+  <script src="js/face.js"></script>
+  <script src="js/watermark.js"></script>
+  <script src="js/histogram.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/main.js"></script>
+
+  <!-- 非同步載入 OpenCV.js -->
+  <script async src="https://docs.opencv.org/4.8.0/opencv.js" onerror="onOpenCvLoadFailed()"></script>
+</body>
+</html>
